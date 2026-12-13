@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
+import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.InputDevice
@@ -36,6 +37,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -157,12 +159,26 @@ class MainActivity : AppCompatActivity() {
         return b
     }
 
+    private fun setNavButtonColor(b: Button, color: Int) {
+        b.background = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(6).toFloat()
+        }
+    }
+
     private fun navButton(text: String, onClick: () -> Unit): Button {
         val b = Button(this)
         b.text = text
-        b.textSize = 12f
+        b.textSize = 11.5f
+        b.isAllCaps = false
+        b.isSingleLine = true
+        b.maxLines = 1
+        b.minWidth = 0
+        b.minimumWidth = 0
+        b.minHeight = 0
+        b.minimumHeight = 0
         b.setTextColor(Color.WHITE)
-        b.setBackgroundColor(Color.parseColor("#27272A"))
+        setNavButtonColor(b, Color.parseColor("#27272A"))
         b.setPadding(dp(10), dp(6), dp(10), dp(6))
         b.setOnClickListener { onClick() }
         val lp = LinearLayout.LayoutParams(
@@ -288,40 +304,65 @@ class MainActivity : AppCompatActivity() {
         youtubeContainer.setBackgroundColor(Color.parseColor("#0F0F0F"))
 
         topBar = LinearLayout(this)
-        topBar.orientation = LinearLayout.HORIZONTAL
-        topBar.gravity = Gravity.CENTER_VERTICAL
+        topBar.orientation = LinearLayout.VERTICAL
         topBar.setBackgroundColor(Color.parseColor("#18181B"))
-        topBar.setPadding(dp(10), dp(8), dp(10), dp(8))
 
-        val barTitle = TextView(this)
-        barTitle.text = "YouTube"
-        barTitle.textSize = 15f
-        barTitle.setTextColor(Color.WHITE)
-        val titleLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        barTitle.layoutParams = titleLp
-
-        queueBadge = TextView(this)
-        queueBadge.textSize = 11f
-        queueBadge.setTextColor(Color.parseColor("#93C5FD"))
-        queueBadge.setPadding(dp(6), 0, dp(6), 0)
-        queueBadge.visibility = View.GONE
+        val toolbarRow = LinearLayout(this)
+        toolbarRow.orientation = LinearLayout.HORIZONTAL
+        toolbarRow.gravity = Gravity.CENTER_VERTICAL
+        toolbarRow.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        toolbarRow.setPadding(dp(8), dp(6), dp(8), dp(6))
 
         adBlockBarBtn = navButton("") { toggleAdBlock() }
         landscapeBarBtn = navButton("⛶ عريض") { toggleManualLandscape() }
         stopAutoBarBtn = navButton("⏹ إيقاف التلقائي") { stopAutoMode(completed = false) }
-        stopAutoBarBtn.setBackgroundColor(Color.parseColor("#B91C1C"))
+        setNavButtonColor(stopAutoBarBtn, Color.parseColor("#B91C1C"))
         stopAutoBarBtn.visibility = View.GONE
-        topBar.addView(navButton("⚙ لوحة التحكم") { showControls() })
-        topBar.addView(navButton("◀ رجوع") {
+
+        toolbarRow.addView(stopAutoBarBtn)
+        toolbarRow.addView(navButton("⚙ لوحة التحكم") { showControls() })
+        toolbarRow.addView(landscapeBarBtn)
+        toolbarRow.addView(adBlockBarBtn)
+        toolbarRow.addView(navButton("◀ رجوع") {
             if (youtubeWebView.canGoBack()) youtubeWebView.goBack() else showControls()
         })
-        topBar.addView(navButton("⌂ الرئيسية") { youtubeWebView.loadUrl(YOUTUBE_HOME_URL) })
-        topBar.addView(navButton("↻ تحديث") { youtubeWebView.reload() })
-        topBar.addView(stopAutoBarBtn)
-        topBar.addView(landscapeBarBtn)
-        topBar.addView(adBlockBarBtn)
-        topBar.addView(queueBadge)
-        topBar.addView(barTitle)
+        toolbarRow.addView(navButton("⌂ الرئيسية") { youtubeWebView.loadUrl(YOUTUBE_HOME_URL) })
+        toolbarRow.addView(navButton("↻ تحديث") { youtubeWebView.reload() })
+
+        val toolbarScroll = HorizontalScrollView(this)
+        toolbarScroll.isHorizontalScrollBarEnabled = false
+        toolbarScroll.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        toolbarScroll.addView(
+            toolbarRow,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        topBar.addView(
+            toolbarScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        queueBadge = TextView(this)
+        queueBadge.textSize = 12f
+        queueBadge.maxLines = 1
+        queueBadge.ellipsize = TextUtils.TruncateAt.END
+        queueBadge.setTextColor(Color.parseColor("#93C5FD"))
+        queueBadge.setBackgroundColor(Color.parseColor("#0F172A"))
+        queueBadge.setPadding(dp(10), dp(4), dp(10), dp(4))
+        queueBadge.visibility = View.GONE
+        topBar.addView(
+            queueBadge,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
         updateAdBlockLabels()
         updateLandscapeButtonLabel()
 
@@ -334,6 +375,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         youtubeWebView = WebView(this)
+        youtubeWebView.setBackgroundColor(Color.parseColor("#0F0F0F"))
         setupYoutubeWebView(youtubeWebView)
         youtubeContainer.addView(
             youtubeWebView,
@@ -549,7 +591,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateLandscapeButtonLabel() {
         if (::landscapeBarBtn.isInitialized) {
             landscapeBarBtn.text = if (isManualLandscape) "⛶ عمودي" else "⛶ عريض"
-            landscapeBarBtn.setBackgroundColor(
+            setNavButtonColor(
+                landscapeBarBtn,
                 Color.parseColor(if (isManualLandscape) "#1D4ED8" else "#27272A")
             )
         }
@@ -582,7 +625,8 @@ class MainActivity : AppCompatActivity() {
         }
         if (::adBlockBarBtn.isInitialized) {
             adBlockBarBtn.text = if (adBlockEnabled) "🛡️ بدون إعلانات" else "🛡️ الإعلانات"
-            adBlockBarBtn.setBackgroundColor(
+            setNavButtonColor(
+                adBlockBarBtn,
                 Color.parseColor(if (adBlockEnabled) "#166534" else "#27272A")
             )
         }
@@ -1181,7 +1225,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         autoWatchdog = watchdog
-        mainHandler.postDelayed(watchdog, 32000L)
+        mainHandler.postDelayed(watchdog, 36000L)
 
         openYoutube(url)
     }
@@ -1191,12 +1235,12 @@ class MainActivity : AppCompatActivity() {
         autoRunId++
         val stepRunId = autoRunId
 
-        // 1) بعد رفع الدقة: تكبير الشاشة أولاً إلى الوضع العريض
+        // 1) بعد التأكد الفعلي من ارتفاع الدقة وثباتها: تكبير الشاشة أولاً إلى الوضع العريض
         queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} • تكبير الشاشة للوضع العريض..."
         queueBadge.visibility = View.VISIBLE
         enterAutoWidescreen()
 
-        // 2) انتظار استقرار الدوران والوضع العريض ثم الالتقاط
+        // 2) انتظار استقرار الدوران وإعادة رسم الإطار عالي الدقة في الوضع العريض ثم الالتقاط
         mainHandler.postDelayed({
             if (!autoModeRunning || autoRunId != stepRunId) return@postDelayed
 
@@ -1241,7 +1285,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }, 300L)
-        }, 1100L)
+        }, 1400L)
     }
 
     private fun advanceAutoQueue() {

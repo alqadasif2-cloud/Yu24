@@ -56,9 +56,12 @@ object YoutubeAutoQuality {
 
             var startTime = Date.now();
             var requestedQuality = null;
+            var qualityAppliedAt = 0;
             var seekNudged = false;
             var domTried = false;
             var confirmCount = 0;
+            var firstConfirmPlayTime = -1;
+            var initialVideoHeight = 0;
             var done = false;
 
             function notifyProgress(stage, label) {
@@ -131,43 +134,50 @@ object YoutubeAutoQuality {
                 if (domTried) return;
                 domTried = true;
                 try {
-                    var settingsBtn = document.querySelector(
-                        '.ytp-settings-button, button[aria-label*="Settings"], button[aria-label*="الإعدادات"], ytm-player-settings-button button, .player-settings-icon'
-                    );
-                    if (settingsBtn && typeof settingsBtn.click === 'function') {
-                        settingsBtn.click();
-                        setTimeout(function() {
-                            if (window.__ytAutoRunId !== RUN_ID || done) return;
-                            var items = document.querySelectorAll('.ytp-menuitem, ytm-menu-item, [role="menuitem"], [role="option"]');
-                            for (var i = 0; i < items.length; i++) {
-                                var txt = (items[i].textContent || '').toLowerCase();
-                                if (txt.indexOf('quality') !== -1 || txt.indexOf('الجودة') !== -1) {
-                                    items[i].click();
-                                    setTimeout(function() {
-                                        if (window.__ytAutoRunId !== RUN_ID || done) return;
-                                        var opts = document.querySelectorAll('.ytp-menuitem, ytm-menu-item, [role="menuitem"], [role="menuitemradio"], [role="option"]');
-                                        var bestOpt = null;
-                                        var bestRes = -1;
-                                        for (var k = 0; k < opts.length; k++) {
-                                            var t = opts[k].textContent || '';
-                                            var m = t.match(/(\d{3,4})p/i);
-                                            if (m) {
-                                                var res = parseInt(m[1], 10);
-                                                if (res > bestRes) {
-                                                    bestRes = res;
-                                                    bestOpt = opts[k];
+                    var playerEl = document.getElementById('movie_player') || document.querySelector('.html5-video-player, ytm-player');
+                    if (playerEl && typeof playerEl.click === 'function') {
+                        playerEl.click();
+                    }
+                    setTimeout(function() {
+                        if (window.__ytAutoRunId !== RUN_ID || done) return;
+                        var settingsBtn = document.querySelector(
+                            '.ytp-settings-button, button[aria-label*="Settings"], button[aria-label*="الإعدادات"], button[aria-label*="إعدادات"], ytm-player-settings-button button, .player-settings-icon'
+                        );
+                        if (settingsBtn && typeof settingsBtn.click === 'function') {
+                            settingsBtn.click();
+                            setTimeout(function() {
+                                if (window.__ytAutoRunId !== RUN_ID || done) return;
+                                var items = document.querySelectorAll('.ytp-menuitem, ytm-menu-item, [role="menuitem"], [role="option"]');
+                                for (var i = 0; i < items.length; i++) {
+                                    var txt = (items[i].textContent || '').toLowerCase();
+                                    if (txt.indexOf('quality') !== -1 || txt.indexOf('الجودة') !== -1) {
+                                        items[i].click();
+                                        setTimeout(function() {
+                                            if (window.__ytAutoRunId !== RUN_ID || done) return;
+                                            var opts = document.querySelectorAll('.ytp-menuitem, ytm-menu-item, [role="menuitem"], [role="menuitemradio"], [role="option"]');
+                                            var bestOpt = null;
+                                            var bestRes = -1;
+                                            for (var k = 0; k < opts.length; k++) {
+                                                var t = opts[k].textContent || '';
+                                                var m = t.match(/(\d{3,4})p/i);
+                                                if (m) {
+                                                    var res = parseInt(m[1], 10);
+                                                    if (res > bestRes) {
+                                                        bestRes = res;
+                                                        bestOpt = opts[k];
+                                                    }
                                                 }
                                             }
-                                        }
-                                        if (bestOpt && typeof bestOpt.click === 'function') {
-                                            bestOpt.click();
-                                        }
-                                    }, 350);
-                                    break;
+                                            if (bestOpt && typeof bestOpt.click === 'function') {
+                                                bestOpt.click();
+                                            }
+                                        }, 350);
+                                        break;
+                                    }
                                 }
-                            }
-                        }, 350);
-                    }
+                            }, 350);
+                        }
+                    }, 250);
                 } catch (e) {}
             }
 
@@ -180,6 +190,28 @@ object YoutubeAutoQuality {
                         if (btn) btn.click();
                     }
                 } catch (e) {}
+            }
+
+            function applyQualityAndNudge(player, video, q) {
+                try {
+                    if (typeof player.setPlaybackQualityRange === 'function') {
+                        player.setPlaybackQualityRange(q, q);
+                    }
+                    if (typeof player.setPlaybackQuality === 'function') {
+                        player.setPlaybackQuality(q);
+                    }
+                } catch (e) {}
+                if (!seekNudged && video.readyState >= 2 && video.currentTime > 0.15) {
+                    seekNudged = true;
+                    try {
+                        var t0 = video.currentTime + 0.2;
+                        if (typeof player.seekTo === 'function') {
+                            player.seekTo(t0, true);
+                        } else {
+                            video.currentTime = t0;
+                        }
+                    } catch (e) {}
+                }
             }
 
             notifyProgress('loading', 'جاري تحميل الفيديو...');
@@ -211,6 +243,10 @@ object YoutubeAutoQuality {
                     return;
                 }
 
+                if (initialVideoHeight === 0 && (video.videoHeight || 0) > 0) {
+                    initialVideoHeight = video.videoHeight;
+                }
+
                 try {
                     if (video.paused) {
                         if (typeof player.playVideo === 'function') player.playVideo();
@@ -223,27 +259,10 @@ object YoutubeAutoQuality {
                     var best = pickHighestQuality(player);
                     if (best) {
                         requestedQuality = best;
+                        qualityAppliedAt = Date.now();
                         notifyProgress('raising', 'رفع الدقة إلى ' + (QUALITY_LABELS[best] || best) + '...');
-                        try {
-                            if (typeof player.setPlaybackQualityRange === 'function') {
-                                player.setPlaybackQualityRange(best, best);
-                            }
-                            if (typeof player.setPlaybackQuality === 'function') {
-                                player.setPlaybackQuality(best);
-                            }
-                        } catch (e) {}
-                        if (!seekNudged && video.readyState >= 2 && video.currentTime > 0.2) {
-                            seekNudged = true;
-                            try {
-                                var t0 = video.currentTime + 0.15;
-                                if (typeof player.seekTo === 'function') {
-                                    player.seekTo(t0, true);
-                                } else {
-                                    video.currentTime = t0;
-                                }
-                            } catch (e) {}
-                        }
-                    } else if (elapsed > 5000) {
+                        applyQualityAndNudge(player, video, best);
+                    } else if (elapsed > 4500) {
                         tryDomQualityMenu();
                     }
                 } else {
@@ -259,45 +278,47 @@ object YoutubeAutoQuality {
                     var minTargetH = QUALITY_MIN_HEIGHT[requestedQuality] || 0;
                     var curRank = QUALITY_RANK[curQ] || 0;
                     var reqRank = QUALITY_RANK[requestedQuality] || 0;
+                    var sinceApplied = Date.now() - qualityAppliedAt;
 
-                    var qualityMatches = (curQ === requestedQuality) ||
-                        (curRank >= reqRank && reqRank > 0) ||
-                        (minTargetH > 0 && vh >= minTargetH);
-                    var frameReady = video.readyState >= 2 && vw > 0 && vh > 0 && video.currentTime > 0.1;
+                    // التحقق الفعلي من دقة الإطار المعروض على الشاشة (videoHeight) وليس اسم الجودة فقط
+                    var strictPixelMatch = (minTargetH > 0 && vh >= minTargetH);
+                    // في حال حدّت WebView الشاشة على 1080p أو 1440p للفيديوهات 4K، نقبل >= 1080p بعد 6 ثوانٍ من المحاولة
+                    var cappedHighResMatch = (sinceApplied > 6000 && minTargetH > 1080 && vh >= 1080 && curRank >= 6);
+                    var qualityMatches = strictPixelMatch || cappedHighResMatch;
+
+                    var frameReady = video.readyState >= 3 && !video.seeking && !video.paused && vw > 0 && vh > 0 && video.currentTime > 0.2;
 
                     if (qualityMatches && frameReady) {
+                        if (confirmCount === 0) {
+                            firstConfirmPlayTime = video.currentTime;
+                        }
                         confirmCount++;
-                        var confirmedLabel = QUALITY_LABELS[curQ] ||
-                            (vh > 0 ? (vh + 'p') : (QUALITY_LABELS[requestedQuality] || requestedQuality));
-                        notifyProgress('verifying', 'تم التأكد: ' + confirmedLabel);
-                        if (confirmCount >= 2) {
+                        var activeResLabel = vh >= 2160 ? '2160p 4K' :
+                            (vh >= 1440 ? '1440p 2K' :
+                            (vh >= 1080 ? '1080p HD' :
+                            (vh >= 720 ? '720p HD' : (QUALITY_LABELS[curQ] || (vh + 'p')))));
+                        notifyProgress('verifying', 'تأكيد استقرار الدقة ' + activeResLabel + ' (' + confirmCount + '/3)...');
+
+                        // انتظار ~1.2 ثانية وتقدم فعلي للإطارات بعد ارتفاع الدقة قبل الانتقال للتكبير والالتقاط
+                        if (confirmCount >= 3 && (video.currentTime - firstConfirmPlayTime) >= 0.4) {
                             hideTransientOverlays();
-                            finish(true, confirmedLabel, vw, vh);
+                            finish(true, activeResLabel, vw, vh);
                         }
                     } else {
                         confirmCount = 0;
-                        if (elapsed > 3500 && !seekNudged && video.readyState >= 2) {
-                            seekNudged = true;
-                            try {
-                                if (typeof player.setPlaybackQualityRange === 'function') {
-                                    player.setPlaybackQualityRange(requestedQuality, requestedQuality);
-                                }
-                                if (typeof player.setPlaybackQuality === 'function') {
-                                    player.setPlaybackQuality(requestedQuality);
-                                }
-                                if (typeof player.seekTo === 'function') {
-                                    player.seekTo(Math.max(0.5, video.currentTime + 0.15), true);
-                                }
-                            } catch (e) {}
+                        firstConfirmPlayTime = -1;
+                        if (sinceApplied > 2500 && !seekNudged && video.readyState >= 2) {
+                            applyQualityAndNudge(player, video, requestedQuality);
                         }
-                        if (elapsed > 8000 && !domTried) {
+                        if (sinceApplied > 4500 && !domTried) {
+                            notifyProgress('raising', 'تثبيت أعلى دقة (' + (vh > 0 ? (vh + 'p حالياً') : 'جاري التحميل') + ')...');
                             tryDomQualityMenu();
                         }
-                        if (elapsed > 22000) {
-                            if (frameReady) {
-                                var fallbackLabel = QUALITY_LABELS[curQ] || (vh > 0 ? (vh + 'p') : requestedQuality);
+                        if (elapsed > 24000) {
+                            if (video.readyState >= 2 && vw > 0 && vh > 0) {
+                                var fallbackLabel = vh > 0 ? (vh + 'p') : (QUALITY_LABELS[curQ] || requestedQuality);
                                 hideTransientOverlays();
-                                finish(true, fallbackLabel, vw, vh);
+                                finish(vh >= 720 || curRank >= reqRank, fallbackLabel, vw, vh);
                             } else {
                                 finish(false, 'انتهى وقت انتظار تحميل الفيديو', vw, vh);
                             }

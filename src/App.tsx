@@ -275,27 +275,27 @@ export default function App() {
 
       const t2 = window.setTimeout(() => {
         if (!autoRunningRef.current) return;
-        setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • تم التأكد من الدقة 2160p 4K ✅`);
-        showToast(`تم تأكيد أعلى دقة للرابط ${idx + 1} من ${videoLinks.length} ✅`);
-      }, 2300);
+        setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • جاري التحقق من ثبات الدقة 2160p 4K...`);
+      }, 2200);
 
       const t3 = window.setTimeout(() => {
         if (!autoRunningRef.current) return;
         setAutoLandscapeExpanded(true);
-        setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • تكبير الشاشة إلى الوضع العريض ⛶...`);
-      }, 2900);
+        setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • تم التأكد من الدقة 2160p 4K ✅ • تكبير للوضع العريض ⛶`);
+        showToast(`تم تأكيد أعلى دقة للرابط ${idx + 1} من ${videoLinks.length} ✅`);
+      }, 3400);
 
       const t4 = window.setTimeout(() => {
         if (!autoRunningRef.current) return;
         setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • التقاط الشاشة في الوضع العريض 📷...`);
         setShotTriggerSignal((n) => n + 1);
-      }, 4000);
+      }, 4700);
 
       const t5 = window.setTimeout(() => {
         if (!autoRunningRef.current) return;
         setAutoLandscapeExpanded(false);
         runStep(idx + 1);
-      }, 5000);
+      }, 5700);
 
       autoTimersRef.current.push(t1, t2, t3, t4, t5);
     };
