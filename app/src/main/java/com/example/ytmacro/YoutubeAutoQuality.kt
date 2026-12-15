@@ -192,6 +192,24 @@ object YoutubeAutoQuality {
                 } catch (e) {}
             }
 
+            function ensureVideoPlaying(player, video, elapsed) {
+                try {
+                    if (video.paused || (player && player.classList.contains('unstarted-mode'))) {
+                        if (typeof player.playVideo === 'function') player.playVideo();
+                        var p = video.play();
+                        if (p && typeof p.catch === 'function') p.catch(function() {});
+                        if (elapsed > 1200) {
+                            var playBtn = document.querySelector(
+                                '.ytp-large-play-button, button.ytp-play-button[aria-label*="Play"], button.ytp-play-button[aria-label*="تشغيل"], button[aria-label*="Play video"], button[aria-label*="تشغيل الفيديو"], .player-controls-content button[aria-label*="Play"], .player-controls-content button[aria-label*="تشغيل"]'
+                            );
+                            if (playBtn && typeof playBtn.click === 'function') {
+                                playBtn.click();
+                            }
+                        }
+                    }
+                } catch (e) {}
+            }
+
             function applyQualityAndNudge(player, video, q) {
                 try {
                     if (typeof player.setPlaybackQualityRange === 'function') {
@@ -201,10 +219,10 @@ object YoutubeAutoQuality {
                         player.setPlaybackQuality(q);
                     }
                 } catch (e) {}
-                if (!seekNudged && video.readyState >= 2 && video.currentTime > 0.15) {
+                if (!seekNudged && !video.paused && video.readyState >= 2 && video.currentTime > 0.25) {
                     seekNudged = true;
                     try {
-                        var t0 = video.currentTime + 0.2;
+                        var t0 = video.currentTime + 0.25;
                         if (typeof player.seekTo === 'function') {
                             player.seekTo(t0, true);
                         } else {
@@ -214,7 +232,9 @@ object YoutubeAutoQuality {
                 }
             }
 
-            notifyProgress('loading', 'جاري تحميل الفيديو...');
+            var firstConfirmDecodedFrames = 0;
+
+            notifyProgress('loading', 'جاري فتح وتشغيل الفيديو...');
 
             window.__ytAutoTimer = setInterval(function() {
                 if (window.__ytAutoRunId !== RUN_ID || done) {
@@ -230,14 +250,14 @@ object YoutubeAutoQuality {
                 var isAd = player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'));
                 if (isAd) {
                     notifyProgress('ad', 'جاري تخطي الإعلان...');
-                    if (elapsed > 24000) {
+                    if (elapsed > 25000) {
                         finish(false, 'تعذر تخطي الإعلان', 0, 0);
                     }
                     return;
                 }
 
                 if (!player || !video) {
-                    if (elapsed > 18000) {
+                    if (elapsed > 20000) {
                         finish(false, 'لم يتم العثور على مشغل الفيديو', 0, 0);
                     }
                     return;
@@ -247,13 +267,10 @@ object YoutubeAutoQuality {
                     initialVideoHeight = video.videoHeight;
                 }
 
-                try {
-                    if (video.paused) {
-                        if (typeof player.playVideo === 'function') player.playVideo();
-                        var p = video.play();
-                        if (p && typeof p.catch === 'function') p.catch(function() {});
-                    }
-                } catch (e) {}
+                ensureVideoPlaying(player, video, elapsed);
+
+                var vr = video.getBoundingClientRect();
+                var videoVisible = vr.width >= 80 && vr.height >= 45 && !player.classList.contains('unstarted-mode');
 
                 if (!requestedQuality) {
                     var best = pickHighestQuality(player);
@@ -279,6 +296,7 @@ object YoutubeAutoQuality {
                     var curRank = QUALITY_RANK[curQ] || 0;
                     var reqRank = QUALITY_RANK[requestedQuality] || 0;
                     var sinceApplied = Date.now() - qualityAppliedAt;
+                    var decoded = Number(video.webkitDecodedFrameCount || 0);
 
                     // التحقق الفعلي من دقة الإطار المعروض على الشاشة (videoHeight) وليس اسم الجودة فقط
                     var strictPixelMatch = (minTargetH > 0 && vh >= minTargetH);
@@ -286,53 +304,58 @@ object YoutubeAutoQuality {
                     var cappedHighResMatch = (sinceApplied > 6000 && minTargetH > 1080 && vh >= 1080 && curRank >= 6);
                     var qualityMatches = strictPixelMatch || cappedHighResMatch;
 
-                    var frameReady = video.readyState >= 3 && !video.seeking && !video.paused && vw > 0 && vh > 0 && video.currentTime > 0.2;
+                    var frameReady = videoVisible && video.readyState >= 3 && !video.seeking && !video.paused && !video.ended && vw > 0 && vh > 0 && video.currentTime > 0.3;
 
                     if (qualityMatches && frameReady) {
                         if (confirmCount === 0) {
                             firstConfirmPlayTime = video.currentTime;
+                            firstConfirmDecodedFrames = decoded;
                         }
                         confirmCount++;
                         var activeResLabel = vh >= 2160 ? '2160p 4K' :
                             (vh >= 1440 ? '1440p 2K' :
                             (vh >= 1080 ? '1080p HD' :
                             (vh >= 720 ? '720p HD' : (QUALITY_LABELS[curQ] || (vh + 'p')))));
-                        notifyProgress('verifying', 'تأكيد استقرار الدقة ' + activeResLabel + ' (' + confirmCount + '/3)...');
+                        notifyProgress('verifying', 'تحديث الفيديو وظهور الدقة ' + activeResLabel + ' (' + confirmCount + '/4)...');
 
-                        // انتظار ~1.2 ثانية وتقدم فعلي للإطارات بعد ارتفاع الدقة قبل الانتقال للتكبير والالتقاط
-                        if (confirmCount >= 3 && (video.currentTime - firstConfirmPlayTime) >= 0.4) {
+                        var timeProgressed = (video.currentTime - firstConfirmPlayTime) >= 0.7;
+                        var framesProgressed = (decoded === 0) || (decoded >= firstConfirmDecodedFrames + 5);
+
+                        // انتظار ~1.6 ثانية مع تقدم فعلي للإطارات بعد ارتفاع الدقة للتأكد من تحديث الفيديو وظهوره بوضوح
+                        if (confirmCount >= 4 && timeProgressed && framesProgressed) {
                             hideTransientOverlays();
                             finish(true, activeResLabel, vw, vh);
                         }
                     } else {
                         confirmCount = 0;
                         firstConfirmPlayTime = -1;
-                        if (sinceApplied > 2500 && !seekNudged && video.readyState >= 2) {
+                        firstConfirmDecodedFrames = 0;
+                        if (sinceApplied > 2000 && !seekNudged) {
                             applyQualityAndNudge(player, video, requestedQuality);
                         }
                         if (sinceApplied > 4500 && !domTried) {
                             notifyProgress('raising', 'تثبيت أعلى دقة (' + (vh > 0 ? (vh + 'p حالياً') : 'جاري التحميل') + ')...');
                             tryDomQualityMenu();
                         }
-                        if (elapsed > 24000) {
-                            if (video.readyState >= 2 && vw > 0 && vh > 0) {
+                        if (elapsed > 26000) {
+                            if (videoVisible && video.readyState >= 3 && !video.paused && vw > 0 && vh > 0 && video.currentTime > 0.3) {
                                 var fallbackLabel = vh > 0 ? (vh + 'p') : (QUALITY_LABELS[curQ] || requestedQuality);
                                 hideTransientOverlays();
                                 finish(vh >= 720 || curRank >= reqRank, fallbackLabel, vw, vh);
                             } else {
-                                finish(false, 'انتهى وقت انتظار تحميل الفيديو', vw, vh);
+                                finish(false, 'تعذر تشغيل الفيديو أو تحديث الدقة', vw, vh);
                             }
                         }
                     }
                 }
 
-                if (!requestedQuality && elapsed > 20000) {
-                    var ready = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+                if (!requestedQuality && elapsed > 22000) {
+                    var ready = videoVisible && video.readyState >= 3 && !video.paused && video.videoWidth > 0 && video.videoHeight > 0 && video.currentTime > 0.3;
                     if (ready) {
                         hideTransientOverlays();
                         finish(true, video.videoHeight + 'p', video.videoWidth, video.videoHeight);
                     } else {
-                        finish(false, 'تعذر تحديد دقة الفيديو', 0, 0);
+                        finish(false, 'تعذر تشغيل الفيديو أو تحديد الدقة', 0, 0);
                     }
                 }
             }, 400);

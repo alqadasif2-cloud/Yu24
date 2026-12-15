@@ -540,6 +540,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(Color.BLACK)
+                }
+            }
+
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 if (view == null || customView != null) {
                     callback?.onCustomViewHidden()
@@ -555,6 +561,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
                 fullscreenContainer.visibility = View.VISIBLE
+                supportActionBar?.hide()
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 setFullscreenImmersive(true)
             }
@@ -580,10 +587,12 @@ class MainActivity : AppCompatActivity() {
         isManualLandscape = !isManualLandscape
         updateLandscapeButtonLabel()
         if (isManualLandscape) {
+            supportActionBar?.hide()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             setFullscreenImmersive(true)
         } else {
             setFullscreenImmersive(false)
+            supportActionBar?.show()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
@@ -640,12 +649,14 @@ class MainActivity : AppCompatActivity() {
         fullscreenContainer.visibility = View.GONE
         if (!isManualLandscape && !isAutoLandscape) {
             setFullscreenImmersive(false)
+            supportActionBar?.show()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
     private fun enterAutoWidescreen() {
         isAutoLandscape = true
+        supportActionBar?.hide()
         if (::topBar.isInitialized) {
             topBar.visibility = View.GONE
         }
@@ -657,26 +668,28 @@ class MainActivity : AppCompatActivity() {
                 (function() {
                     try {
                         window.scrollTo(0, 0);
-                        var fsBtn = document.querySelector(
-                            '.ytp-fullscreen-button, button.fullscreen-icon, ytm-fullscreen-button-renderer button, button[aria-label*="Full screen"], button[aria-label*="Fullscreen"], button[aria-label*="ملء الشاشة"]'
-                        );
-                        if (fsBtn && typeof fsBtn.click === 'function') {
-                            fsBtn.click();
-                        }
                         var style = document.getElementById('__yt_auto_wide_style');
                         if (!style) {
                             style = document.createElement('style');
                             style.id = '__yt_auto_wide_style';
                             style.textContent =
-                                'html, body { overflow: hidden !important; background: #000 !important; } ' +
+                                'html, body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; } ' +
                                 '#movie_player, .html5-video-player, #player-container-id, ytm-player { ' +
-                                'position: fixed !important; top: 0 !important; left: 0 !important; ' +
+                                'position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; ' +
                                 'width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; ' +
                                 'z-index: 2147483646 !important; background: #000 !important; } ' +
                                 'video.html5-main-video, #movie_player video, ytm-player video { ' +
-                                'width: 100vw !important; height: 100vh !important; top: 0 !important; left: 0 !important; object-fit: contain !important; } ' +
-                                '.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-watermark { opacity: 0 !important; pointer-events: none !important; }';
+                                'position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; ' +
+                                'top: 0 !important; left: 0 !important; object-fit: contain !important; background: #000 !important; } ' +
+                                '.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-watermark, .ytp-spinner, .ytp-bezel, .player-controls-content, .ytp-large-play-button { opacity: 0 !important; pointer-events: none !important; }';
                             document.head.appendChild(style);
+                        }
+                        var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+                        var video = document.querySelector('video.html5-main-video') || document.querySelector('video');
+                        if (video && video.paused) {
+                            if (player && typeof player.playVideo === 'function') player.playVideo();
+                            var pr = video.play();
+                            if (pr && typeof pr.catch === 'function') pr.catch(function(){});
                         }
                     } catch (e) {}
                 })();
@@ -712,6 +725,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (!isManualLandscape) {
             setFullscreenImmersive(false)
+            supportActionBar?.show()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
@@ -727,6 +741,7 @@ class MainActivity : AppCompatActivity() {
             isManualLandscape = false
             updateLandscapeButtonLabel()
             setFullscreenImmersive(false)
+            supportActionBar?.show()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         youtubeContainer.visibility = View.GONE
@@ -1225,7 +1240,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         autoWatchdog = watchdog
-        mainHandler.postDelayed(watchdog, 36000L)
+        mainHandler.postDelayed(watchdog, 40000L)
 
         openYoutube(url)
     }
@@ -1235,57 +1250,158 @@ class MainActivity : AppCompatActivity() {
         autoRunId++
         val stepRunId = autoRunId
 
-        // 1) بعد التأكد الفعلي من ارتفاع الدقة وثباتها: تكبير الشاشة أولاً إلى الوضع العريض
+        // 1) بعد التأكد الفعلي من ارتفاع الدقة وتحديث الفيديو: تكبير الشاشة أولاً إلى الوضع العريض
         queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} • تكبير الشاشة للوضع العريض..."
         queueBadge.visibility = View.VISIBLE
         enterAutoWidescreen()
 
-        // 2) انتظار استقرار الدوران وإعادة رسم الإطار عالي الدقة في الوضع العريض ثم الالتقاط
+        // 2) انتظار اكتمال الدوران ثم التحقق الفعلي من أن الفيديو ظاهر ويعمل بإطارات حية في الوضع العريض قبل الالتقاط
         mainHandler.postDelayed({
             if (!autoModeRunning || autoRunId != stepRunId) return@postDelayed
+            waitForWidescreenFrameAndCapture(
+                stepRunId = stepRunId,
+                verifiedOk = verifiedOk,
+                qualityLabel = qualityLabel,
+                attempt = 0,
+                lastTimeMs = -1L,
+                lastDecoded = -1L,
+                okStreak = 0
+            )
+        }, 900L)
+    }
 
-            val wasInAppVisible = inAppShotBtn?.visibility == View.VISIBLE
-            if (wasInAppVisible) inAppShotBtn?.visibility = View.INVISIBLE
-            MacroService.instance?.setShotOverlayVisible(false)
+    private fun waitForWidescreenFrameAndCapture(
+        stepRunId: Int,
+        verifiedOk: Boolean,
+        qualityLabel: String,
+        attempt: Int,
+        lastTimeMs: Long,
+        lastDecoded: Long,
+        okStreak: Int
+    ) {
+        if (!autoModeRunning || autoRunId != stepRunId) return
 
-            mainHandler.postDelayed({
-                if (!autoModeRunning || autoRunId != stepRunId) {
-                    if (wasInAppVisible) inAppShotBtn?.visibility = View.VISIBLE
-                    MacroService.instance?.setShotOverlayVisible(true)
-                    return@postDelayed
-                }
-
-                captureWindowBitmap { bmp ->
-                    if (wasInAppVisible) inAppShotBtn?.visibility = View.VISIBLE
-                    MacroService.instance?.setShotOverlayVisible(true)
-
-                    if (bmp != null) {
-                        ioExecutor.execute {
-                            val savedName = ScreenshotSaver.save(this, bmp)
-                            bmp.recycle()
-                            mainHandler.post {
-                                if (!autoModeRunning || autoRunId != stepRunId) return@post
-                                val msg = if (savedName != null) {
-                                    if (verifiedOk) {
-                                        "تم تأكيد الدقة ($qualityLabel) والوضع العريض وحفظ لقطة ${autoIndex + 1}/${autoQueue.size} ✅"
-                                    } else {
-                                        "تم حفظ لقطة الوضع العريض ${autoIndex + 1}/${autoQueue.size} ($qualityLabel)"
-                                    }
-                                } else {
-                                    "تعذّر حفظ لقطة ${autoIndex + 1}/${autoQueue.size}"
-                                }
-                                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                                exitAutoWidescreen()
-                                advanceAutoQueue()
-                            }
-                        }
-                    } else {
-                        exitAutoWidescreen()
-                        if (autoModeRunning && autoRunId == stepRunId) advanceAutoQueue()
+        val checkJs = """
+            (function() {
+                try {
+                    var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+                    var v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+                    if (!v) return 'no_video';
+                    if (p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) return 'ad';
+                    if (v.paused || (p && p.classList.contains('unstarted-mode'))) {
+                        if (p && typeof p.playVideo === 'function') p.playVideo();
+                        var pr = v.play();
+                        if (pr && typeof pr.catch === 'function') pr.catch(function(){});
+                        var pb = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"], button[aria-label*="تشغيل"]');
+                        if (pb && typeof pb.click === 'function') pb.click();
+                        return 'paused';
                     }
+                    var r = v.getBoundingClientRect();
+                    if (v.seeking || v.readyState < 3 || v.videoWidth <= 0 || v.videoHeight <= 0) return 'buffering';
+                    if (r.width < window.innerWidth * 0.5 || r.height < window.innerHeight * 0.4) return 'not_wide';
+                    var d = Number(v.webkitDecodedFrameCount || 0);
+                    return 'ok:' + v.videoWidth + 'x' + v.videoHeight + ':' + Math.round(v.currentTime * 1000) + ':' + d;
+                } catch (e) {
+                    return 'err';
                 }
-            }, 300L)
-        }, 1400L)
+            })();
+        """.trimIndent()
+
+        youtubeWebView.evaluateJavascript(checkJs) { rawResult ->
+            if (!autoModeRunning || autoRunId != stepRunId) return@evaluateJavascript
+            val res = rawResult?.trim('"') ?: ""
+
+            if (res.startsWith("ok:")) {
+                val parts = res.split(":")
+                val timeMs = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                val decoded = parts.getOrNull(3)?.toLongOrNull() ?: 0L
+                val timeMoved = lastTimeMs >= 0L && timeMs > lastTimeMs
+                val framesMoved = decoded == 0L || lastDecoded < 0L || decoded > lastDecoded
+                val nextStreak = if (timeMoved && framesMoved) okStreak + 1 else 1
+
+                if (nextStreak >= 2) {
+                    performVerifiedWidescreenCapture(stepRunId, verifiedOk, qualityLabel)
+                    return@evaluateJavascript
+                }
+
+                if (attempt < 18) {
+                    mainHandler.postDelayed({
+                        waitForWidescreenFrameAndCapture(
+                            stepRunId, verifiedOk, qualityLabel,
+                            attempt + 1, timeMs, decoded, nextStreak
+                        )
+                    }, 350L)
+                    return@evaluateJavascript
+                }
+            } else if (attempt < 18) {
+                mainHandler.postDelayed({
+                    waitForWidescreenFrameAndCapture(
+                        stepRunId, verifiedOk, qualityLabel,
+                        attempt + 1, lastTimeMs, lastDecoded, 0
+                    )
+                }, 350L)
+                return@evaluateJavascript
+            }
+
+            // انتهت مهلة انتظار ظهور الفيديو الحي في الوضع العريض
+            Toast.makeText(
+                this,
+                "لم يظهر الفيديو بشكل مكتمل للرابط ${autoIndex + 1}/${autoQueue.size} — تم تجاوز الالتقاط الفارغ",
+                Toast.LENGTH_SHORT
+            ).show()
+            exitAutoWidescreen()
+            advanceAutoQueue()
+        }
+    }
+
+    private fun performVerifiedWidescreenCapture(
+        stepRunId: Int,
+        verifiedOk: Boolean,
+        qualityLabel: String
+    ) {
+        if (!autoModeRunning || autoRunId != stepRunId) return
+
+        val wasInAppVisible = inAppShotBtn?.visibility == View.VISIBLE
+        if (wasInAppVisible) inAppShotBtn?.visibility = View.INVISIBLE
+        MacroService.instance?.setShotOverlayVisible(false)
+
+        mainHandler.postDelayed({
+            if (!autoModeRunning || autoRunId != stepRunId) {
+                if (wasInAppVisible) inAppShotBtn?.visibility = View.VISIBLE
+                MacroService.instance?.setShotOverlayVisible(true)
+                return@postDelayed
+            }
+
+            captureWindowBitmap { bmp ->
+                if (wasInAppVisible) inAppShotBtn?.visibility = View.VISIBLE
+                MacroService.instance?.setShotOverlayVisible(true)
+
+                if (bmp != null) {
+                    ioExecutor.execute {
+                        val savedName = ScreenshotSaver.save(this, bmp)
+                        bmp.recycle()
+                        mainHandler.post {
+                            if (!autoModeRunning || autoRunId != stepRunId) return@post
+                            val msg = if (savedName != null) {
+                                if (verifiedOk) {
+                                    "تم تأكيد الدقة ($qualityLabel) وظهور الفيديو بالوضع العريض وحفظ لقطة ${autoIndex + 1}/${autoQueue.size} ✅"
+                                } else {
+                                    "تم حفظ لقطة الوضع العريض ${autoIndex + 1}/${autoQueue.size} ($qualityLabel)"
+                                }
+                            } else {
+                                "تعذّر حفظ لقطة ${autoIndex + 1}/${autoQueue.size}"
+                            }
+                            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                            exitAutoWidescreen()
+                            advanceAutoQueue()
+                        }
+                    }
+                } else {
+                    exitAutoWidescreen()
+                    if (autoModeRunning && autoRunId == stepRunId) advanceAutoQueue()
+                }
+            }
+        }, 250L)
     }
 
     private fun advanceAutoQueue() {
