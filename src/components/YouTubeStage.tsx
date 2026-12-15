@@ -120,6 +120,7 @@ interface YouTubeStageProps {
   inAppActive: boolean;
   adBlockEnabled: boolean;
   externalVideoUrl?: string | null;
+  externalVideoTitle?: string | null;
   queueStatusText?: string | null;
   autoModeRunning?: boolean;
   autoStatusText?: string | null;
@@ -144,6 +145,7 @@ export const YouTubeStage: React.FC<YouTubeStageProps> = ({
   inAppActive,
   adBlockEnabled,
   externalVideoUrl,
+  externalVideoTitle,
   queueStatusText,
   autoModeRunning = false,
   autoStatusText,
@@ -533,7 +535,11 @@ export const YouTubeStage: React.FC<YouTubeStageProps> = ({
       preloadedThumbRef.current?.ytId === ytId ? preloadedThumbRef.current.img : null;
 
     const canvas = document.createElement('canvas');
-    const displayTitle = customYtId ? `YouTube Video (${customYtId})` : currentVideo.title;
+    const displayTitle = externalVideoTitle?.trim()
+      ? externalVideoTitle.trim()
+      : customYtId
+        ? `YouTube Video (${customYtId})`
+        : currentVideo.title;
 
     if (isLandscapeExpanded) {
       canvas.width = 960;
@@ -678,9 +684,12 @@ export const YouTubeStage: React.FC<YouTubeStageProps> = ({
     const dataUrl = canvas.toDataURL('image/png');
     if (downloadFile) {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const safeName = (externalVideoTitle?.trim() || '')
+        .replace(/[\\/:*?"<>|]+/g, '_')
+        .slice(0, 40);
       const link = document.createElement('a');
       link.href = dataUrl;
-      link.download = `ytmacro-shot-${stamp}.png`;
+      link.download = safeName ? `ytmacro-${safeName}-${stamp}.png` : `ytmacro-shot-${stamp}.png`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -1185,7 +1194,11 @@ export const YouTubeStage: React.FC<YouTubeStageProps> = ({
         <div className="fixed inset-0 z-40 bg-black/95 flex flex-col items-center justify-center p-2 sm:p-6">
           <div className="w-full max-w-6xl flex items-center justify-between mb-2 px-1">
             <span className="text-xs text-neutral-300 font-medium truncate">
-              {customYtId ? `YouTube (${customYtId})` : currentVideo.title}
+              {externalVideoTitle?.trim()
+                ? externalVideoTitle.trim()
+                : customYtId
+                  ? `YouTube (${customYtId})`
+                  : currentVideo.title}
             </span>
             <button
               type="button"

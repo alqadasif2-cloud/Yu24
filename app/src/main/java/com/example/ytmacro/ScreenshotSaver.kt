@@ -15,9 +15,14 @@ import java.util.Locale
 
 object ScreenshotSaver {
 
-    fun save(context: Context, bitmap: Bitmap): String? {
+    fun save(context: Context, bitmap: Bitmap, customLabel: String? = null): String? {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val fileName = "YTMacro_$stamp.png"
+        val safeLabel = sanitizeLabel(customLabel)
+        val fileName = if (safeLabel.isNotEmpty()) {
+            "YTMacro_${safeLabel}_$stamp.png"
+        } else {
+            "YTMacro_$stamp.png"
+        }
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             saveWithMediaStore(context, bitmap, fileName)
@@ -25,6 +30,14 @@ object ScreenshotSaver {
         } else {
             saveLegacy(context, bitmap, fileName)
         }
+    }
+
+    private fun sanitizeLabel(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw.trim()
+            .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+            .trim('_')
+            .take(40)
     }
 
     private fun buildMediaValues(

@@ -1,6 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Info, ShieldCheck, Sparkles, Square, Trash2, Upload, Youtube } from 'lucide-react';
+import {
+  BookmarkPlus,
+  Download,
+  ExternalLink,
+  Info,
+  ListPlus,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Trash2,
+  Upload,
+  Youtube,
+} from 'lucide-react';
 import { ActiveCursor, YouTubeStage } from './components/YouTubeStage';
+import { LinkStore, NamedLink } from './lib/linkStore';
 import { MacroStore, Stroke, isSwipeStroke } from './lib/macroStore';
 
 export default function App() {
@@ -25,15 +39,14 @@ export default function App() {
   const [selectedName, setSelectedName] = useState<string>(() => MacroStore.names()[0] ?? '');
   const [newName, setNewName] = useState('');
   const [repeatCount, setRepeatCount] = useState('1');
-  const [videoLinksText, setVideoLinksText] = useState<string>(() => {
-    try {
-      return localStorage.getItem('ytmacro_video_links') ?? '';
-    } catch {
-      return '';
-    }
-  });
+  const [savedLinks, setSavedLinks] = useState<NamedLink[]>(() => LinkStore.load());
+  const [newLinkTitle, setNewLinkTitle] = useState('');
+  const [newLinkUrl, setNewLinkUrl] = useState('');
+  const [showBulkPaste, setShowBulkPaste] = useState(false);
+  const [bulkLinksText, setBulkLinksText] = useState('');
   const [activeLinkIndex, setActiveLinkIndex] = useState(0);
   const [activeVideoUrl, setActiveVideoUrl] = useState<string | null>(null);
+  const [activeVideoTitle, setActiveVideoTitle] = useState<string | null>(null);
   const [shotTriggerSignal, setShotTriggerSignal] = useState(0);
 
   // Recording / Playback state (mirrors MacroService.kt)
@@ -64,10 +77,7 @@ export default function App() {
   const autoRunningRef = useRef(false);
   const autoTimersRef = useRef<number[]>([]);
 
-  const videoLinks = videoLinksText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  const videoLinks = savedLinks.map((item) => item.url);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -134,24 +144,104 @@ export default function App() {
 
   const handleOpenInAppYoutube = () => {
     setInAppYoutubeActive(true);
-    if (videoLinks.length > 0) {
+    if (savedLinks.length > 0) {
       activeLinkIndexRef.current = 0;
       setActiveLinkIndex(0);
-      setActiveVideoUrl(videoLinks[0]);
-      showToast(`تم فتح الرابط 1 من ${videoLinks.length} داخل التطبيق ✅`);
+      setActiveVideoUrl(savedLinks[0].url);
+      setActiveVideoTitle(savedLinks[0].title);
+      showToast(`تم فتح «${savedLinks[0].title}» (1 من ${savedLinks.length}) ✅`);
     } else {
       showToast('يوتيوب مفتوح الآن داخل التطبيق ✅');
     }
     stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
-  const handleLinksChange = (val: string) => {
-    setVideoLinksText(val);
-    try {
-      localStorage.setItem('ytmacro_video_links', val);
-    } catch {
-      // Ignore storage errors
+  const persistLinks = (nextLinks: NamedLink[]) => {
+    setSavedLinks(nextLinks);
+    LinkStore.save(nextLinks);
+  };
+
+  const handleAddNamedLink = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const url = newLinkUrl.trim();
+    if (!url) {
+      showToast('أدخل رابط الفيديو أولاً');
+      return;
     }
+    const item = LinkStore.create(newLinkTitle, url, savedLinks.length + 1);
+    const next = [...savedLinks, item];
+    persistLinks(next);
+    setNewLinkTitle('');
+    setNewLinkUrl('');
+    showToast(`تم حفظ الرابط «${item.title}» ✅`);
+  };
+
+  const handleUpdateLinkTitle = (id: string, title: string) => {
+    setSavedLinks((prev) => {
+      const next = prev.map((item) => (item.id === id ? { ...item, title } : item));
+      LinkStore.save(next);
+      return next;
+    });
+  };
+
+  const handleUpdateLinkUrl = (id: string, url: string) => {
+    setSavedLinks((prev) => {
+      const next = prev.map((item) => (item.id === id ? { ...item, url } : item));
+      LinkStore.save(next);
+      return next;
+    });
+  };
+
+  const handleDeleteNamedLink = (id: string) => {
+    const target = savedLinks.find((item) => item.id === id);
+    const next = savedLinks.filter((item) => item.id !== id);
+    persistLinks(next);
+    if (target) {
+      showToast(`تم حذف «${target.title}»`);
+    }
+  };
+
+  const handleSaveAllLinks = () => {
+    const cleaned = savedLinks
+      .map((item, idx) => ({
+        ...item,
+        title: item.title.trim() || `رابط ${idx + 1}`,
+        url: item.url.trim(),
+      }))
+      .filter((item) => item.url.length > 0);
+    persistLinks(cleaned);
+    showToast(`تم حفظ ${cleaned.length} رابط بنجاح 💾✅`);
+  };
+
+  const handleImportBulkLinks = () => {
+    const lines = bulkLinksText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (lines.length === 0) {
+      showToast('الصق رابطًا واحدًا على الأقل');
+      return;
+    }
+    const added = lines.map((url, idx) =>
+      LinkStore.create('', url, savedLinks.length + idx + 1)
+    );
+    const next = [...savedLinks, ...added];
+    persistLinks(next);
+    setBulkLinksText('');
+    setShowBulkPaste(false);
+    showToast(`تمت إضافة وحفظ ${added.length} رابط ✅`);
+  };
+
+  const handleOpenSavedLink = (idx: number) => {
+    const target = savedLinks[idx];
+    if (!target) return;
+    setInAppYoutubeActive(true);
+    activeLinkIndexRef.current = idx;
+    setActiveLinkIndex(idx);
+    setActiveVideoUrl(target.url);
+    setActiveVideoTitle(target.title);
+    showToast(`تم فتح «${target.title}» ✅`);
+    stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
   const handleToggleAdBlock = () => {
@@ -193,10 +283,11 @@ export default function App() {
     setRecName(name);
     lastRecordStepRef.current = performance.now();
 
-    if (videoLinks.length > 0) {
+    if (savedLinks.length > 0) {
       activeLinkIndexRef.current = 0;
       setActiveLinkIndex(0);
-      setActiveVideoUrl(videoLinks[0]);
+      setActiveVideoUrl(savedLinks[0].url);
+      setActiveVideoTitle(savedLinks[0].title);
       setRecordedStrokes([
         {
           x1: 0,
@@ -206,11 +297,11 @@ export default function App() {
           dur: 1,
           gap: 0,
           type: 'open_url',
-          url: videoLinks[0],
+          url: savedLinks[0].url,
         },
       ]);
       showToast(
-        `بدأ تسجيل «${name}» على الرابط 1 من ${videoLinks.length} — التقط الشاشة 📷 للانتقال للتالي`
+        `بدأ تسجيل «${name}» على «${savedLinks[0].title}» (1/${savedLinks.length}) — التقط الشاشة 📷 للانتقال للتالي`
       );
     } else {
       setRecordedStrokes([]);
@@ -260,34 +351,38 @@ export default function App() {
         return;
       }
 
+      const linkItem = savedLinks[idx];
+      const linkTitle = linkItem?.title?.trim() || `رابط ${idx + 1}`;
+
       activeLinkIndexRef.current = idx;
       setActiveLinkIndex(idx);
       setAutoLandscapeExpanded(false);
-      setActiveVideoUrl(videoLinks[idx]);
+      setActiveVideoUrl(linkItem.url);
+      setActiveVideoTitle(linkTitle);
       setAutoQualityLabel('تلقائي');
-      setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • جاري فتح الرابط...`);
+      setAutoStatusText(`تلقائي ${idx + 1}/${savedLinks.length} (${linkTitle}) • جاري فتح الرابط...`);
 
       const t1 = window.setTimeout(() => {
         if (!autoRunningRef.current) return;
         setAutoQualityLabel('2160p 4K (أعلى جودة)');
-        setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • جاري رفع الدقة لأعلى جودة...`);
+        setAutoStatusText(`تلقائي ${idx + 1}/${savedLinks.length} (${linkTitle}) • جاري رفع الدقة لأعلى جودة...`);
       }, 1000);
 
       const t2 = window.setTimeout(() => {
         if (!autoRunningRef.current) return;
-        setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • جاري التحقق من ثبات الدقة 2160p 4K...`);
+        setAutoStatusText(`تلقائي ${idx + 1}/${savedLinks.length} (${linkTitle}) • جاري التحقق من ثبات الدقة 2160p 4K...`);
       }, 2200);
 
       const t3 = window.setTimeout(() => {
         if (!autoRunningRef.current) return;
         setAutoLandscapeExpanded(true);
-        setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • تم التأكد من الدقة 2160p 4K ✅ • تكبير للوضع العريض ⛶`);
-        showToast(`تم تأكيد أعلى دقة للرابط ${idx + 1} من ${videoLinks.length} ✅`);
+        setAutoStatusText(`تلقائي ${idx + 1}/${savedLinks.length} (${linkTitle}) • تم التأكد من الدقة 2160p 4K ✅ • تكبير للوضع العريض ⛶`);
+        showToast(`تم تأكيد أعلى دقة لـ «${linkTitle}» ✅`);
       }, 3400);
 
       const t4 = window.setTimeout(() => {
         if (!autoRunningRef.current) return;
-        setAutoStatusText(`تلقائي ${idx + 1}/${videoLinks.length} • التقاط الشاشة في الوضع العريض 📷...`);
+        setAutoStatusText(`تلقائي ${idx + 1}/${savedLinks.length} (${linkTitle}) • التقاط الشاشة في الوضع العريض 📷...`);
         setShotTriggerSignal((n) => n + 1);
       }, 4700);
 
@@ -311,8 +406,8 @@ export default function App() {
     }
 
     const nextIdx = activeLinkIndexRef.current + 1;
-    const hasNext = videoLinks.length > 0 && nextIdx < videoLinks.length;
-    const nextUrl = hasNext ? videoLinks[nextIdx] : undefined;
+    const hasNext = savedLinks.length > 0 && nextIdx < savedLinks.length;
+    const nextItem = hasNext ? savedLinks[nextIdx] : undefined;
 
     if (recording) {
       const now = performance.now();
@@ -328,17 +423,18 @@ export default function App() {
           dur: 1,
           gap,
           type: 'shot_next',
-          ...(nextUrl ? { url: nextUrl } : {}),
+          ...(nextItem ? { url: nextItem.url } : {}),
         },
       ]);
     }
 
-    if (hasNext && nextUrl) {
+    if (hasNext && nextItem) {
       activeLinkIndexRef.current = nextIdx;
       setActiveLinkIndex(nextIdx);
-      setActiveVideoUrl(nextUrl);
-      showToast(`تم حفظ اللقطة والانتقال للرابط ${nextIdx + 1} من ${videoLinks.length} ⏭️`);
-    } else if (videoLinks.length > 0 && recording) {
+      setActiveVideoUrl(nextItem.url);
+      setActiveVideoTitle(nextItem.title);
+      showToast(`تم حفظ اللقطة والانتقال إلى «${nextItem.title}» (${nextIdx + 1}/${savedLinks.length}) ⏭️`);
+    } else if (savedLinks.length > 0 && recording) {
       showToast('تم التقاط وحفظ آخر رابط في القائمة ✅');
     }
   };
@@ -591,26 +687,139 @@ export default function App() {
             </button>
           </div>
 
-          <div className="pt-2 space-y-2 border-t border-neutral-100">
-            <div className="flex items-center justify-between">
-              <label htmlFor="video-links" className="block text-sm font-medium text-neutral-700">
-                روابط المقاطع (رابط في كل سطر):
-              </label>
-              <span className="text-xs text-neutral-500">
-                {videoLinks.length > 0 ? `${videoLinks.length} روابط` : 'اختياري'}
+          <div className="pt-2 space-y-2.5 border-t border-neutral-100">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium text-neutral-700">
+                الروابط المحفوظة ({savedLinks.length}):
               </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkPaste((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md bg-neutral-100 hover:bg-neutral-200 text-neutral-700 transition"
+                >
+                  <ListPlus className="w-3.5 h-3.5" />
+                  <span>لصق متعدد</span>
+                </button>
+                {savedLinks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleSaveAllLinks}
+                    className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>حفظ الكل</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <textarea
-              id="video-links"
-              dir="ltr"
-              rows={3}
-              value={videoLinksText}
-              onChange={(e) => handleLinksChange(e.target.value)}
-              placeholder={'https://www.youtube.com/watch?v=...\nhttps://youtu.be/...'}
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
-            />
+
+            <form onSubmit={handleAddNamedLink} className="space-y-2 bg-neutral-50 p-2.5 rounded-xl border border-neutral-200">
+              <input
+                type="text"
+                value={newLinkTitle}
+                onChange={(e) => setNewLinkTitle(e.target.value)}
+                placeholder="اسم الرابط (مثال: مقطع 1)"
+                className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-red-500"
+              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={newLinkUrl}
+                  onChange={(e) => setNewLinkUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=..."
+                  className="flex-1 min-w-0 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 inline-flex items-center gap-1 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium px-3 py-1.5 rounded-lg transition"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  <span>إضافة وحفظ</span>
+                </button>
+              </div>
+            </form>
+
+            {showBulkPaste && (
+              <div className="space-y-1.5 bg-neutral-50 p-2.5 rounded-xl border border-neutral-200">
+                <textarea
+                  dir="ltr"
+                  rows={3}
+                  value={bulkLinksText}
+                  onChange={(e) => setBulkLinksText(e.target.value)}
+                  placeholder={'https://www.youtube.com/watch?v=...\nhttps://youtu.be/...'}
+                  className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleImportBulkLinks}
+                  className="w-full bg-neutral-800 hover:bg-neutral-900 text-white text-xs font-medium py-1.5 px-3 rounded-lg transition"
+                >
+                  إضافة وحفظ جميع الروابط الملصقة
+                </button>
+              </div>
+            )}
+
+            {savedLinks.length === 0 ? (
+              <div className="text-xs text-neutral-500 py-2.5 text-center bg-neutral-50 rounded-lg border border-dashed border-neutral-200">
+                لا توجد روابط محفوظة بعد — أضف اسم الرابط والرابط بالأعلى.
+              </div>
+            ) : (
+              <div className="max-h-52 overflow-y-auto space-y-1.5 pr-0.5">
+                {savedLinks.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className={`rounded-xl border p-2 space-y-1.5 transition ${
+                      activeVideoUrl === item.url && activeLinkIndex === idx
+                        ? 'bg-red-50/70 border-red-300'
+                        : 'bg-white border-neutral-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-neutral-500 shrink-0 px-1">
+                        #{idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={item.title}
+                        onChange={(e) => handleUpdateLinkTitle(item.id, e.target.value)}
+                        placeholder={`رابط ${idx + 1}`}
+                        className="flex-1 min-w-0 rounded-md border border-neutral-200 bg-neutral-50 focus:bg-white px-2 py-1 text-xs font-medium text-neutral-900 focus:outline-none focus:ring-1 focus:ring-red-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleOpenSavedLink(idx)}
+                        className="shrink-0 inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white transition"
+                        title="فتح هذا الرابط"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>فتح</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteNamedLink(item.id)}
+                        className="shrink-0 p-1 rounded-md text-neutral-500 hover:text-red-600 hover:bg-red-50 transition"
+                        title="حذف الرابط"
+                        aria-label="حذف الرابط"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={item.url}
+                      onChange={(e) => handleUpdateLinkUrl(item.id, e.target.value)}
+                      className="w-full rounded-md border border-neutral-100 bg-neutral-50 px-2 py-1 text-[11px] font-mono text-neutral-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-red-500"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
             <p className="text-[11px] text-neutral-500">
-              عند بدء التسجيل يفتح الرابط الأول، وبعد كل لقطة شاشة 📷 ينتقل مباشرة للرابط التالي.
+              يُحفظ كل رابط باسمه تلقائيًا، ويظهر اسمه أثناء التشغيل والوضع التلقائي وفي اسم اللقطة المحفوظة.
             </p>
 
             <button
@@ -734,9 +943,10 @@ export default function App() {
             inAppActive={inAppYoutubeActive}
             adBlockEnabled={adBlockEnabled}
             externalVideoUrl={activeVideoUrl}
+            externalVideoTitle={activeVideoTitle}
             queueStatusText={
-              videoLinks.length > 0
-                ? `مقطع ${Math.min(activeLinkIndex + 1, videoLinks.length)}/${videoLinks.length}`
+              savedLinks.length > 0
+                ? `${savedLinks[Math.min(activeLinkIndex, savedLinks.length - 1)]?.title ?? ''} (${Math.min(activeLinkIndex + 1, savedLinks.length)}/${savedLinks.length})`
                 : null
             }
             autoModeRunning={autoModeRunning}

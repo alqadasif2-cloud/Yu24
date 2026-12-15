@@ -66,6 +66,7 @@ class MacroService : AccessibilityService() {
         private set
 
     var onShotCaptured: (() -> String?)? = null
+    var getShotLabel: (() -> String?)? = null
     var onOpenUrl: ((String) -> Unit)? = null
     var onFallbackInAppShot: (((Boolean) -> Unit) -> Unit)? = null
     var onPassThroughInApp: ((Stroke) -> Boolean)? = null
@@ -462,6 +463,7 @@ class MacroService : AccessibilityService() {
             }
         }
 
+        val shotLabel = getShotLabel?.invoke()
         shotBtn?.visibility = View.INVISIBLE
         stopBtn?.visibility = View.INVISIBLE
         capture?.visibility = View.INVISIBLE
@@ -483,7 +485,7 @@ class MacroService : AccessibilityService() {
                                 if (copyBitmap != null) {
                                     restoreShotOverlays()
                                     ioExecutor.execute {
-                                        val saved = ScreenshotSaver.save(this@MacroService, copyBitmap)
+                                        val saved = ScreenshotSaver.save(this@MacroService, copyBitmap, shotLabel)
                                         copyBitmap.recycle()
                                         handler.post {
                                             if (saved != null) {

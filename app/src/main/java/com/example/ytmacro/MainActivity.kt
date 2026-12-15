@@ -45,11 +45,14 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -57,12 +60,23 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val YOUTUBE_HOME_URL = "https://m.youtube.com"
+        private const val PREFS_NAME = "ytmacro_prefs"
+        private const val KEY_NAMED_LINKS_JSON = "named_links_json"
+        private const val KEY_LEGACY_VIDEO_LINKS = "video_links"
     }
+
+    private data class NamedLink(
+        var title: String,
+        var url: String
+    )
 
     private lateinit var status: TextView
     private lateinit var repeatInput: EditText
     private lateinit var nameInput: EditText
-    private lateinit var linksInput: EditText
+    private lateinit var linkNameInput: EditText
+    private lateinit var linkUrlInput: EditText
+    private lateinit var linksCountLabel: TextView
+    private lateinit var linksListContainer: LinearLayout
     private lateinit var spinner: Spinner
 
     private lateinit var rootFrame: FrameLayout
@@ -81,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingLegacySave: Bitmap? = null
+    private var pendingLegacyTitle: String? = null
     private var pendingLegacyCallback: ((Boolean) -> Unit)? = null
     private var pendingAutoStartAfterPermission = false
     private var isActivityResumed = false
@@ -89,16 +104,18 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         val bmp = pendingLegacySave
+        val legacyTitle = pendingLegacyTitle
         val cb = pendingLegacyCallback
         val startAutoPending = pendingAutoStartAfterPermission
         pendingLegacySave = null
+        pendingLegacyTitle = null
         pendingLegacyCallback = null
         pendingAutoStartAfterPermission = false
         if (bmp != null) {
             if (granted) {
                 if (cb != null) {
                     ioExecutor.execute {
-                        val savedName = ScreenshotSaver.save(this, bmp)
+                        val savedName = ScreenshotSaver.save(this, bmp, legacyTitle)
                         bmp.recycle()
                         mainHandler.post {
                             if (savedName != null) {
@@ -134,10 +151,11 @@ class MainActivity : AppCompatActivity() {
     private var adBlockEnabled = true
     private var isManualLandscape = false
     private var isAutoLandscape = false
-    private var linkQueue: List<String> = emptyList()
+    private val savedLinks = mutableListOf<NamedLink>()
+    private var linkQueue: List<NamedLink> = emptyList()
     private var linkQueueIndex = 0
     private var autoModeRunning = false
-    private var autoQueue: List<String> = emptyList()
+    private var autoQueue: List<NamedLink> = emptyList()
     private var autoIndex = 0
     private var autoRunId = 0
     private var autoWatchdog: Runnable? = null
@@ -236,17 +254,103 @@ class MainActivity : AppCompatActivity() {
             toggleFloatingShot()
         })
 
-        root.addView(label("روابط مقاطع يوتيوب (رابط في كل سطر — 1 أو 2 أو 3...):"))
-        linksInput = EditText(this)
-        linksInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        linksInput.minLines = 3
-        linksInput.maxLines = 6
-        linksInput.gravity = Gravity.TOP or Gravity.START
-        linksInput.hint = "https://www.youtube.com/watch?v=...\nhttps://youtu.be/..."
-        linksInput.setText(
-            getSharedPreferences("ytmacro_prefs", MODE_PRIVATE).getString("video_links", "") ?: ""
-        )
-        root.addView(linksInput)
+        root.addView(label("إضافة وتسمية رابط يوتيوب:"))
+        linkNameInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            isSingleLine = true
+            hint = "اسم الرابط (مثال: مقطع 1)"
+        }
+        root.addView(linkNameInput)
+
+        linkUrlInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_LTR
+            hint = "https://www.youtube.com/watch?v=..."
+        }
+        root.addView(linkUrlInput)
+
+        val linkActionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = dp(8)
+            layoutParams = lp
+        }
+
+        val addLinkBtn = Button(this).apply {
+            text = "➕ إضافة وحفظ"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1D4ED8"))
+                cornerRadius = dp(8).toFloat()
+            }
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener { addAndSaveCurrentLink() }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+                marginEnd = dp(6)
+            }
+        }
+        val bulkPasteBtn = Button(this).apply {
+            text = "📋 لصق متعدد"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#374151"))
+                cornerRadius = dp(8).toFloat()
+            }
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener { showBulkPasteDialog() }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+        }
+        val saveAllLinksBtn = Button(this).apply {
+            text = "💾 حفظ"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#166534"))
+                cornerRadius = dp(8).toFloat()
+            }
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener {
+                persistSavedLinks()
+                Toast.makeText(
+                    this@MainActivity,
+                    "تم حفظ ${savedLinks.size} رابط بنجاح ✅",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f)
+        }
+        linkActionsRow.addView(addLinkBtn)
+        linkActionsRow.addView(bulkPasteBtn)
+        linkActionsRow.addView(saveAllLinksBtn)
+        root.addView(linkActionsRow)
+
+        linksCountLabel = label("الروابط المحفوظة (0):")
+        root.addView(linksCountLabel)
+
+        linksListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = dp(8)
+            layoutParams = lp
+        }
+        root.addView(linksListContainer)
+
+        loadSavedLinks()
+        refreshLinksList()
 
         val autoModeBtn = button("🤖 تشغيل الوضع التلقائي (أعلى دقة + عريض + لقطة لكل رابط)") {
             startAutoMode()
@@ -894,12 +998,23 @@ class MainActivity : AppCompatActivity() {
         return bmp
     }
 
+    private fun activeLinkTitle(): String? {
+        if (autoModeRunning && autoIndex in autoQueue.indices) {
+            return autoQueue[autoIndex].title
+        }
+        if (linkQueueIndex in linkQueue.indices) {
+            return linkQueue[linkQueueIndex].title
+        }
+        return null
+    }
+
     private fun handleCapturedBitmap(bmp: Bitmap) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
             pendingLegacySave?.recycle()
             pendingLegacySave = bmp
+            pendingLegacyTitle = activeLinkTitle()
             pendingLegacyCallback = null
             storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             return
@@ -908,16 +1023,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveBitmapToGallery(bmp: Bitmap, onDone: (() -> Unit)? = null) {
+        val currentTitle = activeLinkTitle()
         ioExecutor.execute {
-            val savedName = ScreenshotSaver.save(this, bmp)
+            val savedName = ScreenshotSaver.save(this, bmp, currentTitle)
             bmp.recycle()
             mainHandler.post {
                 if (savedName != null) {
                     val nextUrl = advanceLinkQueueAfterShot()
                     if (nextUrl != null) {
+                        val nextTitle = linkQueue.getOrNull(linkQueueIndex)?.title ?: "رابط ${linkQueueIndex + 1}"
                         Toast.makeText(
                             this,
-                            "تم حفظ اللقطة والانتقال للرابط ${linkQueueIndex + 1} من ${linkQueue.size} ⏭️",
+                            "تم حفظ اللقطة والانتقال إلى: $nextTitle (${linkQueueIndex + 1}/${linkQueue.size}) ⏭️",
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
@@ -931,17 +1048,309 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun parseAndSaveLinks(): List<String> {
-        val raw = if (::linksInput.isInitialized) linksInput.text.toString() else ""
-        getSharedPreferences("ytmacro_prefs", MODE_PRIVATE)
-            .edit()
-            .putString("video_links", raw)
-            .apply()
+    private fun loadSavedLinks() {
+        savedLinks.clear()
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val rawJson = prefs.getString(KEY_NAMED_LINKS_JSON, null)
+        if (!rawJson.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(rawJson)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val rawUrl = obj.optString("url", "").trim()
+                    if (rawUrl.isEmpty()) continue
+                    val url = normalizeYoutubeUrl(rawUrl)
+                    val title = obj.optString("title", "").trim().ifEmpty { "رابط ${savedLinks.size + 1}" }
+                    savedLinks.add(NamedLink(title = title, url = url))
+                }
+            } catch (_: Exception) {
+            }
+        }
 
-        return raw.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { normalizeYoutubeUrl(it) }
+        if (savedLinks.isEmpty()) {
+            val legacyRaw = prefs.getString(KEY_LEGACY_VIDEO_LINKS, "") ?: ""
+            legacyRaw.lines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach { line ->
+                    savedLinks.add(
+                        NamedLink(
+                            title = "رابط ${savedLinks.size + 1}",
+                            url = normalizeYoutubeUrl(line)
+                        )
+                    )
+                }
+            if (savedLinks.isNotEmpty()) {
+                persistSavedLinks()
+            }
+        }
+    }
+
+    private fun persistSavedLinks() {
+        val arr = JSONArray()
+        savedLinks.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("title", item.title)
+                    put("url", item.url)
+                }
+            )
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putString(KEY_NAMED_LINKS_JSON, arr.toString())
+            .putString(KEY_LEGACY_VIDEO_LINKS, savedLinks.joinToString("\n") { it.url })
+            .apply()
+    }
+
+    private fun addAndSaveCurrentLink() {
+        val rawTitle = if (::linkNameInput.isInitialized) linkNameInput.text.toString().trim() else ""
+        val rawUrl = if (::linkUrlInput.isInitialized) linkUrlInput.text.toString().trim() else ""
+        if (rawUrl.isEmpty()) {
+            Toast.makeText(this, "أدخل رابط يوتيوب أولاً", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val lines = rawUrl.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        lines.forEachIndexed { idx, line ->
+            val title = when {
+                rawTitle.isNotEmpty() && lines.size == 1 -> rawTitle
+                rawTitle.isNotEmpty() -> "$rawTitle ${idx + 1}"
+                else -> "رابط ${savedLinks.size + 1}"
+            }
+            savedLinks.add(NamedLink(title = title, url = normalizeYoutubeUrl(line)))
+        }
+        persistSavedLinks()
+        if (::linkNameInput.isInitialized) linkNameInput.setText("")
+        if (::linkUrlInput.isInitialized) linkUrlInput.setText("")
+        refreshLinksList()
+        Toast.makeText(this, "تمت إضافة وحفظ الرابط بنجاح ✅", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showBulkPasteDialog() {
+        val multiEdit = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 4
+            maxLines = 8
+            gravity = Gravity.TOP or Gravity.START
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_LTR
+            hint = "https://www.youtube.com/watch?v=...\nhttps://youtu.be/..."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("لصق عدة روابط")
+            .setMessage("الصق كل رابط في سطر منفصل (يمكنك وضع: الاسم | الرابط أو الرابط فقط)")
+            .setView(multiEdit)
+            .setPositiveButton("إضافة وحفظ") { _, _ ->
+                val lines = multiEdit.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.isEmpty()) return@setPositiveButton
+                var added = 0
+                lines.forEach { line ->
+                    val sepIdx = line.indexOf('|')
+                    val (title, urlPart) = if (sepIdx > 0) {
+                        val t = line.substring(0, sepIdx).trim()
+                        val u = line.substring(sepIdx + 1).trim()
+                        t.ifEmpty { "رابط ${savedLinks.size + 1}" } to u
+                    } else {
+                        "رابط ${savedLinks.size + 1}" to line
+                    }
+                    if (urlPart.isNotEmpty()) {
+                        savedLinks.add(NamedLink(title = title, url = normalizeYoutubeUrl(urlPart)))
+                        added++
+                    }
+                }
+                if (added > 0) {
+                    persistSavedLinks()
+                    refreshLinksList()
+                    Toast.makeText(this, "تم حفظ $added رابط ✅", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun showEditLinkDialog(index: Int) {
+        val item = savedLinks.getOrNull(index) ?: return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(18), dp(12), dp(18), dp(4))
+        }
+        val titleEdit = EditText(this).apply {
+            isSingleLine = true
+            hint = "اسم الرابط"
+            setText(item.title)
+        }
+        val urlEdit = EditText(this).apply {
+            isSingleLine = true
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_LTR
+            hint = "رابط يوتيوب"
+            setText(item.url)
+        }
+        box.addView(titleEdit)
+        box.addView(urlEdit)
+
+        AlertDialog.Builder(this)
+            .setTitle("تعديل الرابط")
+            .setView(box)
+            .setPositiveButton("حفظ التعديل") { _, _ ->
+                val newUrlRaw = urlEdit.text.toString().trim()
+                if (newUrlRaw.isEmpty()) {
+                    Toast.makeText(this, "الرابط لا يمكن أن يكون فارغًا", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val newTitle = titleEdit.text.toString().trim().ifEmpty { "رابط ${index + 1}" }
+                item.title = newTitle
+                item.url = normalizeYoutubeUrl(newUrlRaw)
+                persistSavedLinks()
+                refreshLinksList()
+                Toast.makeText(this, "تم حفظ التعديل ✅", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun refreshLinksList() {
+        if (!::linksListContainer.isInitialized || !::linksCountLabel.isInitialized) return
+        linksCountLabel.text = "الروابط المحفوظة (${savedLinks.size}):"
+        linksListContainer.removeAllViews()
+
+        if (savedLinks.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "لا توجد روابط محفوظة بعد — اكتب اسم الرابط والرابط بالأعلى ثم اضغط «إضافة وحفظ»."
+                textSize = 12.5f
+                setTextColor(Color.parseColor("#9CA3AF"))
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#18181B"))
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(1), Color.parseColor("#27272A"))
+                }
+            }
+            linksListContainer.addView(emptyTv)
+            return
+        }
+
+        savedLinks.forEachIndexed { idx, item ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#18181B"))
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), Color.parseColor("#27272A"))
+                }
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.bottomMargin = dp(8)
+                layoutParams = lp
+            }
+
+            val titleTv = TextView(this).apply {
+                text = "${idx + 1}. ${item.title}"
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val urlTv = TextView(this).apply {
+                text = item.url
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#93C5FD"))
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                textDirection = View.TEXT_DIRECTION_LTR
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(3), 0, dp(8))
+            }
+
+            val rowBtns = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            val openBtn = Button(this).apply {
+                text = "▶ فتح"
+                textSize = 12f
+                minHeight = 0
+                minimumHeight = 0
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#0F766E"))
+                    cornerRadius = dp(6).toFloat()
+                }
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setOnClickListener {
+                    linkQueue = savedLinks.map { NamedLink(it.title, it.url) }
+                    linkQueueIndex = idx
+                    openYoutube(item.url)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+            }
+            val editBtn = Button(this).apply {
+                text = "✏️ تعديل"
+                textSize = 12f
+                minHeight = 0
+                minimumHeight = 0
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#374151"))
+                    cornerRadius = dp(6).toFloat()
+                }
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setOnClickListener { showEditLinkDialog(idx) }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+            }
+            val deleteBtn = Button(this).apply {
+                text = "🗑️ حذف"
+                textSize = 12f
+                minHeight = 0
+                minimumHeight = 0
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#991B1B"))
+                    cornerRadius = dp(6).toFloat()
+                }
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setOnClickListener {
+                    savedLinks.removeAt(idx)
+                    persistSavedLinks()
+                    refreshLinksList()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            rowBtns.addView(openBtn)
+            rowBtns.addView(editBtn)
+            rowBtns.addView(deleteBtn)
+
+            card.addView(titleTv)
+            card.addView(urlTv)
+            card.addView(rowBtns)
+            linksListContainer.addView(card)
+        }
+    }
+
+    private fun parseAndSaveLinks(): List<NamedLink> {
+        val pendingUrl = if (::linkUrlInput.isInitialized) linkUrlInput.text.toString().trim() else ""
+        if (pendingUrl.isNotEmpty()) {
+            addAndSaveCurrentLink()
+        } else {
+            persistSavedLinks()
+        }
+        return savedLinks.map { NamedLink(it.title, normalizeYoutubeUrl(it.url)) }
     }
 
     private fun normalizeYoutubeUrl(raw: String): String {
@@ -963,7 +1372,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateQueueBadge() {
         if (!::queueBadge.isInitialized) return
         if (linkQueue.isNotEmpty() && linkQueueIndex in linkQueue.indices) {
-            queueBadge.text = "مقطع ${linkQueueIndex + 1}/${linkQueue.size}"
+            val item = linkQueue[linkQueueIndex]
+            queueBadge.text = "${item.title} (${linkQueueIndex + 1}/${linkQueue.size})"
             queueBadge.visibility = View.VISIBLE
         } else {
             queueBadge.visibility = View.GONE
@@ -975,24 +1385,26 @@ class MainActivity : AppCompatActivity() {
         val next = linkQueueIndex + 1
         return if (next < linkQueue.size) {
             linkQueueIndex = next
-            val nextUrl = linkQueue[next]
-            openYoutube(nextUrl)
-            nextUrl
+            val nextItem = linkQueue[next]
+            openYoutube(nextItem.url)
+            nextItem.url
         } else {
             null
         }
     }
 
     private fun wireServiceCallbacks(s: MacroService) {
+        s.getShotLabel = { activeLinkTitle() }
         s.onOpenUrl = { url ->
             mainHandler.post { openYoutube(url) }
         }
         s.onShotCaptured = {
             val nextUrl = advanceLinkQueueAfterShot()
             if (nextUrl != null) {
+                val nextTitle = linkQueue.getOrNull(linkQueueIndex)?.title ?: "رابط ${linkQueueIndex + 1}"
                 Toast.makeText(
                     this,
-                    "الانتقال للرابط ${linkQueueIndex + 1} من ${linkQueue.size} ⏭️",
+                    "الانتقال إلى: $nextTitle (${linkQueueIndex + 1}/${linkQueue.size}) ⏭️",
                     Toast.LENGTH_SHORT
                 ).show()
             } else if (linkQueue.isNotEmpty()) {
@@ -1013,6 +1425,7 @@ class MainActivity : AppCompatActivity() {
                 if (!isActivityResumed || isFinishing || isDestroyed) {
                     onDone(false)
                 } else {
+                    val shotLabel = activeLinkTitle()
                     captureWindowBitmap { bmp ->
                         if (bmp == null) {
                             onDone(false)
@@ -1024,11 +1437,12 @@ class MainActivity : AppCompatActivity() {
                         ) {
                             pendingLegacySave?.recycle()
                             pendingLegacySave = bmp
+                            pendingLegacyTitle = shotLabel
                             pendingLegacyCallback = onDone
                             storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         } else {
                             ioExecutor.execute {
-                                val savedName = ScreenshotSaver.save(this, bmp)
+                                val savedName = ScreenshotSaver.save(this, bmp, shotLabel)
                                 bmp.recycle()
                                 mainHandler.post {
                                     if (savedName != null) {
@@ -1163,7 +1577,8 @@ class MainActivity : AppCompatActivity() {
         fun onAutoProgress(runId: Int, stage: String, label: String) {
             mainHandler.post {
                 if (!autoModeRunning || runId != autoRunId) return@post
-                queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} • $label"
+                val itemTitle = autoQueue.getOrNull(autoIndex)?.title ?: "رابط ${autoIndex + 1}"
+                queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} ($itemTitle) • $label"
                 queueBadge.visibility = View.VISIBLE
             }
         }
@@ -1174,8 +1589,9 @@ class MainActivity : AppCompatActivity() {
                 if (!autoModeRunning || runId != autoRunId) return@post
                 autoWatchdog?.let { mainHandler.removeCallbacks(it) }
                 autoWatchdog = null
+                val itemTitle = autoQueue.getOrNull(autoIndex)?.title ?: "رابط ${autoIndex + 1}"
                 val statusText = if (ok) "تم التأكد $label ✅" else label
-                queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} • $statusText"
+                queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} ($itemTitle) • $statusText"
                 queueBadge.visibility = View.VISIBLE
                 captureAutoModeAndAdvance(ok, label)
             }
@@ -1227,10 +1643,10 @@ class MainActivity : AppCompatActivity() {
         }
         autoRunId++
         val currentRunId = autoRunId
-        val url = autoQueue[autoIndex]
+        val item = autoQueue[autoIndex]
         linkQueueIndex = autoIndex
 
-        queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} • جاري فتح الرابط..."
+        queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} (${item.title}) • جاري فتح الرابط..."
         queueBadge.visibility = View.VISIBLE
 
         autoWatchdog?.let { mainHandler.removeCallbacks(it) }
@@ -1242,7 +1658,7 @@ class MainActivity : AppCompatActivity() {
         autoWatchdog = watchdog
         mainHandler.postDelayed(watchdog, 40000L)
 
-        openYoutube(url)
+        openYoutube(item.url)
     }
 
     private fun captureAutoModeAndAdvance(verifiedOk: Boolean, qualityLabel: String) {
@@ -1251,7 +1667,8 @@ class MainActivity : AppCompatActivity() {
         val stepRunId = autoRunId
 
         // 1) بعد التأكد الفعلي من ارتفاع الدقة وتحديث الفيديو: تكبير الشاشة أولاً إلى الوضع العريض
-        queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} • تكبير الشاشة للوضع العريض..."
+        val itemTitle = autoQueue.getOrNull(autoIndex)?.title ?: "رابط ${autoIndex + 1}"
+        queueBadge.text = "تلقائي ${autoIndex + 1}/${autoQueue.size} ($itemTitle) • تكبير الشاشة للوضع العريض..."
         queueBadge.visibility = View.VISIBLE
         enterAutoWidescreen()
 
@@ -1361,6 +1778,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         if (!autoModeRunning || autoRunId != stepRunId) return
 
+        val itemTitle = autoQueue.getOrNull(autoIndex)?.title ?: "رابط ${autoIndex + 1}"
         val wasInAppVisible = inAppShotBtn?.visibility == View.VISIBLE
         if (wasInAppVisible) inAppShotBtn?.visibility = View.INVISIBLE
         MacroService.instance?.setShotOverlayVisible(false)
@@ -1378,18 +1796,18 @@ class MainActivity : AppCompatActivity() {
 
                 if (bmp != null) {
                     ioExecutor.execute {
-                        val savedName = ScreenshotSaver.save(this, bmp)
+                        val savedName = ScreenshotSaver.save(this, bmp, itemTitle)
                         bmp.recycle()
                         mainHandler.post {
                             if (!autoModeRunning || autoRunId != stepRunId) return@post
                             val msg = if (savedName != null) {
                                 if (verifiedOk) {
-                                    "تم تأكيد الدقة ($qualityLabel) وظهور الفيديو بالوضع العريض وحفظ لقطة ${autoIndex + 1}/${autoQueue.size} ✅"
+                                    "تم تأكيد الدقة ($qualityLabel) وحفظ لقطة \"$itemTitle\" (${autoIndex + 1}/${autoQueue.size}) ✅"
                                 } else {
-                                    "تم حفظ لقطة الوضع العريض ${autoIndex + 1}/${autoQueue.size} ($qualityLabel)"
+                                    "تم حفظ لقطة \"$itemTitle\" (${autoIndex + 1}/${autoQueue.size}) ($qualityLabel)"
                                 }
                             } else {
-                                "تعذّر حفظ لقطة ${autoIndex + 1}/${autoQueue.size}"
+                                "تعذّر حفظ لقطة \"$itemTitle\" (${autoIndex + 1}/${autoQueue.size})"
                             }
                             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                             exitAutoWidescreen()
@@ -1473,7 +1891,7 @@ class MainActivity : AppCompatActivity() {
                 controlsScroll.visibility = View.GONE
                 youtubeContainer.visibility = View.VISIBLE
                 youtubeLoaded = true
-                youtubeWebView.loadUrl(links[0])
+                youtubeWebView.loadUrl(links[0].url)
                 return
             }
         }
@@ -1514,12 +1932,12 @@ class MainActivity : AppCompatActivity() {
 
         s.startRecord(name)
         if (linkQueue.isNotEmpty()) {
-            val firstUrl = linkQueue[0]
-            s.recordOpenUrl(firstUrl)
-            openYoutube(firstUrl)
+            val firstItem = linkQueue[0]
+            s.recordOpenUrl(firstItem.url)
+            openYoutube(firstItem.url)
             Toast.makeText(
                 this,
-                "بدأ التسجيل على الرابط 1 من ${linkQueue.size} — اضغط 📷 بعد الانتهاء للانتقال للتالي",
+                "بدأ التسجيل على: ${firstItem.title} (1/${linkQueue.size}) — اضغط 📷 بعد الانتهاء للانتقال للتالي",
                 Toast.LENGTH_LONG
             ).show()
         } else {
